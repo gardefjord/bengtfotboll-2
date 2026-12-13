@@ -1,4 +1,4 @@
-import SemesterPanel from './SemesterPanel'
+import SemesterPanel, { PlayerSemesterPanel } from './SemesterPanel'
 import { useEffect, useMemo, useState } from 'react'
 import type { FormEvent } from 'react'
 import './App.css'
@@ -789,8 +789,26 @@ function App() {
         </button>
       </nav>
 
-      {tab === 'training' && <SemesterPanel key="player-semester" view="player" players={players} />}
-      {tab === 'admin' && <SemesterPanel key="admin-semester" view="admin" players={players} />}
+      {tab === 'training' && (
+        <div className="training-player card">
+          <label htmlFor="player">Spelare</label>
+          <select
+            id="player"
+            value={selectedPlayerId}
+            onChange={(event) => handleSelectPlayer(event.target.value)}
+          >
+            {players.map((player) => (
+              <option key={player.id} value={player.id}>
+                {player.name}
+              </option>
+            ))}
+          </select>
+        </div>
+      )}
+      {tab === 'training' && selectedPlayerName && (
+        <PlayerSemesterPanel key={selectedPlayerId} player={{ id: selectedPlayerId, name: selectedPlayerName }} />
+      )}
+      {tab === 'admin' && <SemesterPanel players={players} />}
 
       {tab === 'training' && session && (
         <section className="grid-two">
@@ -800,18 +818,6 @@ function App() {
             {isSunday(new Date()) && (
               <p className="hint">Ny vecka: tidigare träning är stängd och statistik uppdateras.</p>
             )}
-            <label htmlFor="player">Spelare</label>
-            <select
-              id="player"
-              value={selectedPlayerId}
-              onChange={(event) => handleSelectPlayer(event.target.value)}
-            >
-              {players.map((player) => (
-                <option key={player.id} value={player.id}>
-                  {player.name}
-                </option>
-              ))}
-            </select>
             <div className="actions">
               <button className="yes" type="button" onClick={() => void updateAttendance('yes')}>
                 Kommer

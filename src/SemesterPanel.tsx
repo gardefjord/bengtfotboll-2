@@ -13,10 +13,13 @@ type Entry = {
   player_id: string; answer: 'yes' | 'no' | null; visited_at: string | null
   fee: number | null; payment: 'unpaid' | 'reported' | 'paid' | 'review' | null
 }
+type FeeOverview = Pick<Semester, 'name' | 'deadline' | 'estimate_min' | 'estimate_max' | 'phase'>
 type Player = { id: string; name: string }
 
 const amount = (cents: number) => (cents / 100).toLocaleString('sv-SE', { maximumFractionDigits: 2 })
 const kr = (cents: number) => amount(cents) + ' kr'
+const estimate = (term: FeeOverview) => term.estimate_min === term.estimate_max
+  ? kr(term.estimate_max) : `${amount(term.estimate_min)}–${kr(term.estimate_max)}`
 const date = (value: string) => new Date(value + 'T12:00:00').toLocaleDateString('sv-SE', { day: 'numeric', month: 'long' })
 const stockholmToday = () => new Date().toLocaleDateString('sv-SE', { timeZone: 'Europe/Stockholm' })
 const paymentText = { unpaid: 'Ej betald', paid: 'Betald', reported: 'Inväntar bekräftelse', review: 'Inväntar bekräftelse' }
@@ -29,16 +32,104 @@ function FeeHelp() {
   </details>
 }
 
-export default function SemesterPanel({ view, players }: { view: 'player' | 'admin'; players: Player[] }) {
+export function PlayerSemesterPanel({ player }: { player: Player }) {
+  type PlayerTerm = FeeOverview & Pick<Entry, 'answer' | 'fee' | 'payment'> & { id: string }
+  const [term, setTerm] = useState<PlayerTerm | null>(null)
+  const [loading, setLoading] = useState(true)
+  const [notice, setNotice] = useState('')
+  const [busy, setBusy] = useState(false)
+  const [editing, setEditing] = useState(false)
+  const [paymentDetails, setPaymentDetails] = useState(false)
+
+  useEffect(() => {
+    let disposed = false
+    void supabase?.rpc('semester_player_access', { selected_player: player.id, action: 'visit' })
+      .maybeSingle<PlayerTerm>().then(({ data, error }) => {
+        if (disposed) return
+        setTerm(data)
+        setNotice(error ? 'Det gick inte att hämta terminsavgiften.' : '')
+        setLoading(false)
+      })
+    return () => { disposed = true }
+  }, [player.id])
+
+  async function act(action: 'answer' | 'report', payload: { answer?: 'yes' | 'no' } = {}) {
+    if (!supabase || !term || busy) return
+    setBusy(true)
+    setNotice('')
+    const { data, error } = await supabase.rpc('semester_player_access', {
+      selected_player: player.id, action, expected_semester: term.id, response: payload.answer,
+    }).maybeSingle<PlayerTerm>()
+    if (error) setNotice(error.message)
+    else {
+      setTerm(data)
+      setEditing(false)
+      setPaymentDetails(false)
+    }
+    setBusy(false)
+  }
+
+  if (!term) return <section className="card semester-panel">
+    <h2>Terminsavgift</h2>
+    <p role="status">{notice || (loading ? 'Hämtar terminsavgiften …' : 'Kansliet har ännu inte öppnat någon terminsanmälan.')}</p>
+  </section>
+
+  const own = term
+  const open = term.phase === 'open' && stockholmToday() <= term.deadline
+  const summary = own.fee != null && own.payment
+    ? `Terminsavgift · ${kr(own.fee)} · ${paymentText[own.payment]}`
+    : own.answer === 'yes' ? 'Anmäld · Avgift ej fastställd' : own.answer === 'no' ? 'Avstår'
+    : open ? 'Svara på terminsfrågan' : 'Anmälan stängd'
+  return <section className="card semester-panel">
+    <h2>Terminsavgift</h2>
+    <p className="muted">{term.name} · {summary}</p>
+    {own.fee == null && <p>Beräknad avgift {estimate(term)}.</p>}
+    {own.fee != null ? <>
+      <h3>Terminsavgift</h3>
+      <p>{kr(own.fee)} · {own.payment && paymentText[own.payment]}</p>
+      {own.payment === 'unpaid' && <>
+        <div className="actions">
+          <button type="button" aria-expanded={paymentDetails} onClick={() => setPaymentDetails(!paymentDetails)}>Betala med Swish</button>
+          <button type="button" disabled={busy} onClick={() => void act('report')}>Jag har betalat</button>
+        </div>
+        {paymentDetails && <p>{import.meta.env.VITE_SEMESTER_SWISH_NUMBER
+          ? `Swisha ${kr(own.fee)} till ${import.meta.env.VITE_SEMESTER_SWISH_NUMBER}. Skriv ${term.name} – ${player.name} som meddelande.`
+          : `Belopp: ${kr(own.fee)}. Swishnummer har inte lagts in. Kontakta Kansliet för betalningsuppgifter.`}</p>}
+      </>}
+      {(own.payment === 'reported' || own.payment === 'review') && <p>Kansliet kontrollerar betalningen.</p>}
+      <FeeHelp />
+    </> : <>
+      {own.answer === 'yes' && !editing && <div className="semester-empty">
+        <h3>Terminsavgift</h3><p>Avgiften är inte fastställd. Beloppet visas här när Kansliet har räknat ut vad var och en ska betala.</p>
+      </div>}
+      {open && (own.answer && !editing ? <>
+        {own.answer === 'no' && <p>Du avstår den här terminen.</p>}
+        <p>Du kan ändra ditt svar senast {date(term.deadline)}.</p>
+        <button onClick={() => setEditing(true)}>Ändra ditt svar</button>
+      </> : <>
+        <h3>Spelar du {term.name.toLocaleLowerCase('sv-SE')}?</h3>
+        <p>Svara senast {date(term.deadline)}. Kostnaden fördelas mellan alla anmälda spelare.</p>
+        <div className="actions">
+          <button className="yes" disabled={busy} onClick={() => void act('answer', { answer: 'yes' })}>Ja, jag är med</button>
+          <button disabled={busy} onClick={() => void act('answer', { answer: 'no' })}>Nej, inte den här terminen</button>
+          {editing && <button onClick={() => setEditing(false)}>Behåll mitt svar</button>}
+        </div>
+      </>)}
+      {!open && own.answer !== 'yes' && <p>Anmälan är stängd.</p>}
+      <FeeHelp />
+    </>}
+    {notice && <p role="status">{notice}</p>}
+  </section>
+}
+
+export default function SemesterPanel({ players }: { players: Player[] }) {
   const [session, setSession] = useState<Session | null>(null)
-  const [account, setAccount] = useState<Account | null>(null)
+  const [membership, setMembership] = useState<{ userId: string; account: Account | null } | null>(null)
   const [term, setTerm] = useState<Semester | null>(null)
   const [entries, setEntries] = useState<Entry[]>([])
   const [initialized, setInitialized] = useState(false)
   const [busy, setBusy] = useState(false)
   const [notice, setNotice] = useState('')
-  const [editing, setEditing] = useState(false)
-  const [paymentDetails, setPaymentDetails] = useState(false)
   const [showDigest, setShowDigest] = useState(false)
   const [invoice, setInvoice] = useState('')
   const [refresh, setRefresh] = useState(0)
@@ -49,6 +140,7 @@ export default function SemesterPanel({ view, players }: { view: 'player' | 'adm
   }, [])
 
   const userId = session?.user.id
+  const account = membership?.userId === userId ? membership?.account : null
   useEffect(() => {
     const client = supabase
     let disposed = false
@@ -58,27 +150,24 @@ export default function SemesterPanel({ view, players }: { view: 'player' | 'adm
         .select('group_id, player_id, is_admin').eq('user_id', userId).maybeSingle()
       if (disposed) return
       if (accountError) { setNotice(accountError.message); return }
-      setAccount(membership)
+      setMembership({ userId, account: membership })
       setInitialized(true)
-      if (!membership || (view === 'admin' && !membership.is_admin)) return
+      if (!membership || !membership.is_admin) return
       const { data: current, error: termError } = await client.from('semester_registration')
         .select('*').eq('group_id', membership.group_id).order('created_at', { ascending: false }).limit(1).maybeSingle()
       if (disposed) return
       if (termError) { setNotice(termError.message); return }
       setTerm(current)
       if (!current) return
-      if (view === 'player' && membership.player_id && current.phase === 'open') {
-        await client.rpc('semester_action', { action: 'visit', semester: current.id })
-      }
-      const query = client.from('semester_player').select('player_id, answer, visited_at, fee, payment').eq('semester_id', current.id)
-      const { data, error } = await (view === 'admin' ? query : query.eq('player_id', membership.player_id ?? '00000000-0000-0000-0000-000000000000'))
+      const { data, error } = await client.from('semester_player')
+        .select('player_id, answer, visited_at, fee, payment').eq('semester_id', current.id)
       if (disposed) return
       if (error) setNotice(error.message)
       else setEntries(data)
     }
     void load()
     return () => { disposed = true }
-  }, [userId, view, refresh])
+  }, [userId, refresh])
 
   async function act(action: string, payload: Record<string, string | number> = {}) {
     if (!supabase || busy) return
@@ -86,7 +175,7 @@ export default function SemesterPanel({ view, players }: { view: 'player' | 'adm
     setNotice('')
     const { error } = await supabase.rpc('semester_action', { action, semester: term?.id, payload })
     if (error) setNotice(error.message)
-    else { setRefresh(value => value + 1); setEditing(false); setPaymentDetails(false) }
+    else setRefresh(value => value + 1)
     setBusy(false)
   }
 
@@ -105,79 +194,31 @@ export default function SemesterPanel({ view, players }: { view: 'player' | 'adm
   async function signOut() {
     await supabase?.auth.signOut()
     setInitialized(false)
-    setAccount(null)
+    setMembership(null)
     setTerm(null)
     setEntries([])
     setNotice('')
-    setEditing(false)
   }
 
-  const title = view === 'admin' ? 'Kansliet' : 'Terminsanmälan'
-  if (!session) return <details className="card semester-panel" open={preview || view === 'admin'}>
-    <summary>{title}</summary>
-    <form className="semester-stack" onSubmit={signIn}>
-      <p>Logga in för att {view === 'admin' ? 'hantera terminen' : 'svara på terminsfrågan och se din avgift'}.</p>
+  const title = 'Kansliet'
+  const login = <form className="semester-stack" onSubmit={signIn}>
+      <p>Logga in för att hantera terminen.</p>
       <label>E-post<input required name="email" type="email" autoComplete="email" /></label>
       {preview && <label>Lösenord<input required name="password" type="password" autoComplete="current-password" /></label>}
       <button>{preview ? 'Logga in' : 'Skicka inloggningslänk'}</button>
       {notice && <p role="status">{notice}</p>}
     </form>
+
+  if (!session) return <details className="card semester-panel" open>
+    <summary>{title}</summary>
+    {login}
   </details>
 
   const toolbar = <div className="semester-toolbar"><small>{session.user.email}</small><button onClick={() => void signOut()}>Logga ut</button></div>
-  if (!account || (view === 'admin' && !account.is_admin)) return <section className="card semester-panel">
+  if (!account || !account.is_admin) return <section className="card semester-panel">
     <h2>{title}</h2>
     <p>{notice || (initialized ? 'Kontot har inte tillgång till den här vyn.' : 'Hämtar terminen …')}</p>{toolbar}
   </section>
-
-  const own = entries.find(entry => entry.player_id === account.player_id)
-  const open = term?.phase === 'open' && stockholmToday() <= term.deadline
-  if (view === 'player') {
-    const summary = own?.fee != null && own.payment
-      ? `Terminsavgift · ${kr(own.fee)} · ${paymentText[own.payment]}`
-      : own?.answer === 'yes' ? 'Anmäld · Avgift ej fastställd' : own?.answer === 'no' ? 'Avstår'
-      : open ? 'Svara på terminsfrågan' : 'Anmälan stängd'
-    return <details key={term?.id ?? 'empty'} className="card semester-panel" open={!!open && !own?.answer}>
-      <summary>{term?.name ?? title}{term && <small>{summary}</small>}</summary>
-      {!term ? <p>Kansliet har ännu inte öppnat någon terminsanmälan.</p> : own?.fee != null ? <>
-        <h3>Terminsavgift</h3>
-        <p>{kr(own.fee)} · {own.payment && paymentText[own.payment]}</p>
-        {own.payment === 'unpaid' && <>
-          <div className="actions">
-            <button type="button" aria-expanded={paymentDetails} onClick={() => setPaymentDetails(!paymentDetails)}>Betala med Swish</button>
-            <button type="button" disabled={busy} onClick={() => void act('report')}>Jag har betalat</button>
-          </div>
-          {paymentDetails && <p>{import.meta.env.VITE_SEMESTER_SWISH_NUMBER
-            ? `Swisha ${kr(own.fee)} till ${import.meta.env.VITE_SEMESTER_SWISH_NUMBER}. Skriv ${term.name} – ${players.find(player => player.id === account.player_id)?.name ?? 'ditt namn'} som meddelande.`
-            : `Belopp: ${kr(own.fee)}. Swishnummer har inte lagts in. Kontakta Kansliet för betalningsuppgifter.`}</p>}
-        </>}
-        {(own.payment === 'reported' || own.payment === 'review') && <p>Kansliet kontrollerar betalningen.</p>}
-        <FeeHelp />
-      </> : <>
-        {own?.answer === 'yes' && !editing && <div className="semester-empty">
-          <h3>Terminsavgift</h3><p>Avgiften är inte fastställd. Beloppet visas här när Kansliet har räknat ut vad var och en ska betala.</p>
-        </div>}
-        {open && (own?.answer && !editing ? <>
-          {own.answer === 'no' && <p>Du avstår den här terminen.</p>}
-          <p>Du kan ändra ditt svar senast {date(term.deadline)}.</p>
-          <button onClick={() => setEditing(true)}>Ändra ditt svar</button>
-        </> : <>
-          <h3>Spelar du {term.name.toLocaleLowerCase('sv-SE')}?</h3>
-          <p>Svara senast {date(term.deadline)}. Kostnaden fördelas mellan alla anmälda spelare.</p>
-          <p>Beräknad avgift {term.estimate_min === term.estimate_max ? kr(term.estimate_max) : `${amount(term.estimate_min)}–${kr(term.estimate_max)}`}.</p>
-          <div className="actions">
-            <button className="yes" disabled={busy} onClick={() => void act('answer', { answer: 'yes' })}>Ja, jag är med</button>
-            <button disabled={busy} onClick={() => void act('answer', { answer: 'no' })}>Nej, inte den här terminen</button>
-            {editing && <button onClick={() => setEditing(false)}>Behåll mitt svar</button>}
-          </div>
-        </>)}
-        {!open && own?.answer !== 'yes' && <p>Anmälan är stängd.</p>}
-        <FeeHelp />
-      </>}
-      {notice && <p role="status">{notice}</p>}
-      {toolbar}
-    </details>
-  }
 
   const confirmed = entries.filter(entry => entry.answer === 'yes')
   const collected = entries.reduce((sum, entry) => sum + (entry.payment === 'paid' ? entry.fee ?? 0 : 0), 0)

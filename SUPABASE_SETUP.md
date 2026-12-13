@@ -46,12 +46,16 @@ npm run dev
 
 ## Terminsanmälan och betalningar
 
-Kör `supabase/migration-semester-registration.sql` efter grundschemat. Skapa
-spelarnas konton i Supabase Auth och koppla deras användar-ID till rätt grupp
-och spelar-ID i `public.semester_accounts`. Kansliets konton har
-`is_admin = true`. Vanliga spelarkonton har `is_admin = false` och ett
-spelar-ID. Den befintliga PIN-koden för spelarhantering ger ingen tillgång
-till terminsbetalningar.
+Kör `supabase/migration-semester-registration.sql` efter grundschemat och
+därefter `supabase/migration-semester-player-access.sql`. Spelare väljer sitt
+namn under **Träning** för att svara, se sin avgift och rapportera betalning.
+Alla som kan öppna sidan kan välja vilket namn som helst i spelarlistan.
+
+Skapa endast Kansliets konton i Supabase Auth och koppla deras användar-ID
+till rätt grupp i `public.semester_accounts` med `is_admin = true`. Kansliet
+loggar in under **Admin** för att fastställa avgiften och bekräfta betalningar.
+Den befintliga PIN-koden för spelarhantering ger ingen tillgång till
+terminsbetalningar.
 
 Registrera appens adress bland tillåtna omdirigeringsadresser i Supabase Auth
 och konfigurera leverans av inloggningslänkar. Sätt

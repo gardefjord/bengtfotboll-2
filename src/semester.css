@@ -9,3 +9,16 @@
 .semester-row { padding-block: 8px; border-bottom: 1px solid #ddd; }
 .semester-empty { padding: 10px; margin-top: 10px; border: 1px dashed #bbb; border-radius: 8px; }
 .semester-panel .semester-inline input { width: 100px; }
+
+.training-player {
+  margin-bottom: 1rem;
+}
+
+.training-player label {
+  margin-top: 0;
+}
+
+.training-player select {
+  max-width: 24rem;
+  min-height: 44px;
+}
