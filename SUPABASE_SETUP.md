@@ -43,3 +43,19 @@ npm run dev
 2. Lägg till en spelare i **Admin**.
 3. Ladda om sidan.
 4. Om spelaren finns kvar så är Supabase-kopplingen aktiv.
+
+## Terminsanmälan och betalningar
+
+Kör `supabase/migration-semester-registration.sql` efter grundschemat. Skapa
+spelarnas konton i Supabase Auth och koppla deras användar-ID till rätt grupp
+och spelar-ID i `public.semester_accounts`. Kansliets konton har
+`is_admin = true`. Vanliga spelarkonton har `is_admin = false` och ett
+spelar-ID. Den befintliga PIN-koden för spelarhantering ger ingen tillgång
+till terminsbetalningar.
+
+Registrera appens adress bland tillåtna omdirigeringsadresser i Supabase Auth
+och konfigurera leverans av inloggningslänkar. Sätt
+`VITE_SEMESTER_SWISH_NUMBER` till mottagarens Swishnummer före byggsteget
+om appen ska visa betalningsinstruktioner.
+
+Swish stäms av manuellt i Kansliet. E-postsammandraget är en förhandsgranskning.

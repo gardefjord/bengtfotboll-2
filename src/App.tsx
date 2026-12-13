@@ -1,3 +1,4 @@
+import SemesterPanel from './SemesterPanel'
 import { useEffect, useMemo, useState } from 'react'
 import type { FormEvent } from 'react'
 import './App.css'
@@ -787,6 +788,9 @@ function App() {
           Admin
         </button>
       </nav>
+
+      {tab === 'training' && <SemesterPanel key="player-semester" view="player" players={players} />}
+      {tab === 'admin' && <SemesterPanel key="admin-semester" view="admin" players={players} />}
 
       {tab === 'training' && session && (
         <section className="grid-two">

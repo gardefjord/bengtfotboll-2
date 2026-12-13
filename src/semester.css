@@ -1,0 +1,11 @@
+.semester-panel { margin-bottom: 14px; }
+.semester-panel > summary { cursor: pointer; font-weight: 700; }
+.semester-panel summary small { display: block; margin-top: 3px; font-weight: 400; }
+.semester-panel .semester-stack { display: grid; gap: 8px; max-width: 420px; margin-block: 12px; }
+.semester-panel label { display: grid; gap: 4px; }
+.semester-panel input { width: 100%; padding: 8px; }
+.semester-toolbar, .semester-row, .semester-inline { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; }
+.semester-toolbar { margin-top: 12px; justify-content: space-between; }
+.semester-row { padding-block: 8px; border-bottom: 1px solid #ddd; }
+.semester-empty { padding: 10px; margin-top: 10px; border: 1px dashed #bbb; border-radius: 8px; }
+.semester-panel .semester-inline input { width: 100px; }
