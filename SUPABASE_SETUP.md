@@ -51,15 +51,18 @@ därefter `supabase/migration-semester-player-access.sql`. Spelare väljer sitt
 namn under **Träning** för att svara, se sin avgift och rapportera betalning.
 Alla som kan öppna sidan kan välja vilket namn som helst i spelarlistan.
 
-Skapa endast Kansliets konton i Supabase Auth och koppla deras användar-ID
-till rätt grupp i `public.semester_accounts` med `is_admin = true`. Kansliet
-loggar in under **Admin** för att fastställa avgiften och bekräfta betalningar.
-Den befintliga PIN-koden för spelarhantering ger ingen tillgång till
-terminsbetalningar.
+Kör även `supabase/migration-kansliet-player-management.sql` för att begränsa
+ändringar i spelarlistan till Kansliet. Lägg in en eventuell startlista via
+SQL-redigeraren med `supabase/seed-players-from-list.sql`.
 
-Registrera appens adress bland tillåtna omdirigeringsadresser i Supabase Auth
-och konfigurera leverans av inloggningslänkar. Sätt
-`VITE_SEMESTER_SWISH_NUMBER` till mottagarens Swishnummer före byggsteget
-om appen ska visa betalningsinstruktioner.
+Skapa Kansliets konto med lösenord i Supabase Auth och koppla dess användar-ID
+till rätt grupp i `public.semester_accounts` med `is_admin = true`. Ange kontots
+e-postadress i `VITE_KANSLIET_EMAIL` före byggsteget. Inloggningssidan frågar bara
+efter lösenordet. Spara lösenordet i Supabase Auth.
 
-Swish stäms av manuellt i Kansliet. E-postsammandraget är en förhandsgranskning.
+Kör sedan `supabase/migration-kansliet-dashboard.sql` för översikten,
+terminsarkivet, spelararkivering och betalningshistoriken. Swish stäms av
+manuellt i Kansliet.
+
+Kör därefter `supabase/migration-kansliet-swish.sql`. Swishnumret anges i
+Kansliet när avgiften fastställs och sparas för den aktuella terminen.

@@ -1,11 +1,10 @@
-import SemesterPanel, { PlayerSemesterPanel } from './SemesterPanel'
-import { useEffect, useMemo, useState } from 'react'
+import { PlayerSemesterPanel } from './SemesterPanel'
+import Kansliet from './Kansliet'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import type { FormEvent } from 'react'
 import './App.css'
 import {
-  formatSvDate,
   getNextPracticeDate,
-  isSunday,
   toDateOnly,
 } from './lib/practiceDates'
 import { isSupabaseConfigured, supabase } from './lib/supabaseClient'
@@ -27,47 +26,9 @@ import {
 type Tab = 'training' | 'stats' | 'players' | 'admin'
 
 const SELECTED_PLAYER_KEY = 'bengtfotboll.selectedPlayerId'
-const ADMIN_PIN = '1909'
 const GROUP_SLUG = import.meta.env.VITE_GROUP_SLUG ?? 'default'
 const GROUP_NAME = 'Bengtfotboll'
 
-const DEFAULT_PLAYER_NAMES = [
-  'Adam',
-  'Ali',
-  'Alve',
-  'Amir',
-  'Anton',
-  'Chelbi',
-  'Eagle-Eye',
-  'Einar',
-  'Fraser',
-  'Gustav',
-  'Henrik Knippet',
-  'Ismail',
-  'Jakob',
-  'Jesper BD',
-  'Jesper K',
-  'Jimmy',
-  'Jocke Buerling',
-  'Johan Agrell',
-  'Johannes',
-  'Jon',
-  'Jonas Åhman',
-  'Julien',
-  'Marcus Ericsson',
-  'Mattias AN',
-  'Max E Garberg',
-  'Mounim',
-  'Nils',
-  'Omar',
-  'Ossian',
-  'Per H',
-  'Rezan',
-  'Ricky',
-  'Simon Rissvik',
-  'Teddy',
-  'Tobias H',
-]
 
 const readSelectedPlayerId = () => localStorage.getItem(SELECTED_PLAYER_KEY)
 
@@ -103,7 +64,6 @@ function App() {
   const [responses, setResponses] = useState<Record<string, Attendance>>({})
   const [guests, setGuests] = useState<GuestRow[]>([])
   const [closedSessions, setClosedSessions] = useState<SessionRow[]>([])
-  const [includeSessionMeta, setIncludeSessionMeta] = useState(false)
 
   const [statsSummary, setStatsSummary] = useState({
     trainings: 0,
@@ -126,20 +86,15 @@ function App() {
   } | null>(null)
 
   const [selectedPlayerId, setSelectedPlayerId] = useState<string>('')
+  const [hasChosenPlayer, setHasChosenPlayer] = useState(false)
+  const [editingAttendance, setEditingAttendance] = useState(false)
+  const [showAllUnanswered, setShowAllUnanswered] = useState(false)
+  const playerDialog = useRef<HTMLDialogElement>(null)
 
   const [guestName, setGuestName] = useState('')
   const [guestStatus, setGuestStatus] = useState<'yes' | 'no'>('yes')
   const [isGuestFormOpen, setIsGuestFormOpen] = useState(false)
 
-  const [newPlayer, setNewPlayer] = useState('')
-  const [adminPinInput, setAdminPinInput] = useState('')
-  const [isAdminUnlocked, setIsAdminUnlocked] = useState(false)
-  const [adminPinError, setAdminPinError] = useState('')
-
-  const practiceDateLabel = useMemo(
-    () => (session ? formatSvDate(new Date(`${session.session_date}T12:00:00`)) : ''),
-    [session],
-  )
 
   useEffect(() => {
     const loadLegacyStats = async () => {
@@ -224,7 +179,6 @@ function App() {
       setLoadError(null)
       try {
         const resolvedIncludeSessionMeta = await probePracticeSessionMeta(client)
-        setIncludeSessionMeta(resolvedIncludeSessionMeta)
 
         const { data: group, error: groupError } = await client
           .from('training_groups')
@@ -259,33 +213,14 @@ function App() {
           .from('players')
           .select('id, name')
           .eq('group_id', resolvedGroupId)
+          .is('archived_at', null)
           .order('name')
 
         if (playersError) {
           throw playersError
         }
 
-        let nextPlayers = (playerRows ?? []) as PlayerRow[]
-        if (nextPlayers.length === 0) {
-          const { error: seedError } = await client.from('players').insert(
-            DEFAULT_PLAYER_NAMES.map((name) => ({
-              group_id: resolvedGroupId,
-              name,
-            })),
-          )
-          if (seedError) {
-            throw seedError
-          }
-          const { data: seeded, error: seededReadError } = await client
-            .from('players')
-            .select('id, name')
-            .eq('group_id', resolvedGroupId)
-            .order('name')
-          if (seededReadError) {
-            throw seededReadError
-          }
-          nextPlayers = (seeded ?? []) as PlayerRow[]
-        }
+        const nextPlayers = (playerRows ?? []) as PlayerRow[]
 
         setPlayers(nextPlayers)
 
@@ -365,9 +300,7 @@ function App() {
             ? storedId
             : nextPlayers[0]?.id ?? ''
         setSelectedPlayerId(initialId)
-        if (initialId) {
-          writeSelectedPlayerId(initialId)
-        }
+        setHasChosenPlayer(Boolean(storedId && storedId === initialId))
 
         const closedRaw = await fetchClosedSessions(
           client,
@@ -389,6 +322,9 @@ function App() {
   const handleSelectPlayer = (playerId: string) => {
     setSelectedPlayerId(playerId)
     writeSelectedPlayerId(playerId)
+    setHasChosenPlayer(true)
+    setEditingAttendance(false)
+    setIsGuestFormOpen(false)
   }
 
   const updateAttendance = async (status: 'yes' | 'no') => {
@@ -415,6 +351,7 @@ function App() {
       ...prev,
       [selectedPlayerId]: status,
     }))
+    return true
   }
 
   const addGuest = async (event: FormEvent) => {
@@ -460,82 +397,20 @@ function App() {
     setGuests((prev) => prev.filter((guest) => guest.id !== guestId))
   }
 
-  const addPlayer = async (event: FormEvent) => {
-    event.preventDefault()
-    if (!supabase || !groupId || !session) {
-      return
-    }
-    const trimmed = newPlayer.trim()
-    if (!trimmed) {
-      return
-    }
-
-    const { data, error } = await supabase
-      .from('players')
-      .insert({ group_id: groupId, name: trimmed })
-      .select('id, name')
-      .single()
-
-    if (error) {
-      console.error(error)
-      return
-    }
-
-    const inserted = data as PlayerRow
-    const nextPlayers = [...players, inserted].sort((a, b) => a.name.localeCompare(b.name))
-    setPlayers(nextPlayers)
-    setNewPlayer('')
-
-    await ensureAttendanceRows(supabase, session.id, [inserted.id])
-    const loaded = await loadSessionAttendanceAndGuests(supabase, session.id, nextPlayers)
+  const reloadPlayers = async () => {
+    if (!supabase || !groupId || !session) return
+    const { data, error } = await supabase.from('players').select('id, name')
+      .eq('group_id', groupId).is('archived_at', null).order('name')
+    if (error) throw error
+    setPlayers(data)
+    await ensureAttendanceRows(supabase, session.id, data.map(player => player.id))
+    const loaded = await loadSessionAttendanceAndGuests(supabase, session.id, data)
     setResponses(loaded.responses)
     setGuests(loaded.guests)
-
-    const closed = await fetchClosedSessions(supabase, groupId, includeSessionMeta)
-    setClosedSessions(closed.map((row) => normalizeSessionRow(row as SessionRow)))
-  }
-
-  const removePlayer = async (playerId: string) => {
-    if (!supabase || players.length <= 1) {
-      return
+    if (!data.some(player => player.id === selectedPlayerId)) {
+      setSelectedPlayerId('')
+      setHasChosenPlayer(false)
     }
-
-    const { error } = await supabase.from('players').delete().eq('id', playerId)
-    if (error) {
-      console.error(error)
-      return
-    }
-
-    const nextPlayers = players.filter((player) => player.id !== playerId)
-    setPlayers(nextPlayers)
-
-    if (selectedPlayerId === playerId) {
-      const fallback = nextPlayers[0]?.id ?? ''
-      handleSelectPlayer(fallback)
-    }
-
-    setGuests((prev) => prev.filter((guest) => guest.host_player_id !== playerId))
-    setResponses((prev) => {
-      const clone = { ...prev }
-      delete clone[playerId]
-      return clone
-    })
-
-    if (groupId) {
-      const closed = await fetchClosedSessions(supabase, groupId, includeSessionMeta)
-      setClosedSessions(closed.map((row) => normalizeSessionRow(row as SessionRow)))
-    }
-  }
-
-  const unlockAdmin = (event: FormEvent) => {
-    event.preventDefault()
-    if (adminPinInput.trim() === ADMIN_PIN) {
-      setIsAdminUnlocked(true)
-      setAdminPinError('')
-      setAdminPinInput('')
-      return
-    }
-    setAdminPinError('Fel PIN-kod.')
   }
 
   const comingPlayers = useMemo(
@@ -767,111 +642,167 @@ function App() {
     )
   }
 
+  const isTraining = tab === 'training'
+  const needsPlayer = isTraining && !hasChosenPlayer && players.length > 0
+  const response = responses[selectedPlayerId]
+  const hasResponse = response === 'yes' || response === 'no'
+  const sessionDate = session && new Date(`${session.session_date}T12:00:00`)
+  const longDate = sessionDate && new Intl.DateTimeFormat('sv-SE', {
+    weekday: 'long', day: 'numeric', month: 'long',
+  }).format(sessionDate)
+  const shortDate = sessionDate && new Intl.DateTimeFormat('sv-SE', {
+    weekday: 'short', day: 'numeric', month: 'numeric',
+  }).format(sessionDate)
+  const comingCount = comingPlayers.length + guests.filter(guest => guest.status === 'yes').length
+  const absentCount = noPlayers.length + guests.filter(guest => guest.status === 'no').length
+  const playerList = (available: PlayerRow[], closeDialog = false) => (
+    <ul className="design-player-list">
+      {available.map(player => <li key={player.id}>
+        <button type="button" onClick={() => {
+          handleSelectPlayer(player.id)
+          if (closeDialog) playerDialog.current?.close()
+        }}>{player.name}<span aria-hidden="true">›</span></button>
+      </li>)}
+    </ul>
+  )
+  const rosterPlayer = (player: PlayerRow) => (
+    <li key={player.id} className={player.id === selectedPlayerId ? "design-roster-self" : undefined}>
+      {player.name}
+      {player.id === selectedPlayerId && <small>Du</small>}
+    </li>
+  )
+
+  const weeklyCard = session && (
+    <article className="card design-weekly">
+      <p className="design-eyebrow">Nästa träning</p>
+      <h2 className="design-training-date">{longDate}</h2>
+      {hasResponse && !editingAttendance ? (
+        <div className="design-confirmation">
+          <span aria-hidden="true">✓</span>
+          <strong>Du ({selectedPlayerName}) {response === 'yes' ? 'kommer' : 'kan inte'}</strong>
+          <button type="button" onClick={() => setEditingAttendance(true)}>Ändra</button>
+        </div>
+      ) : <>
+        <h3>Kommer du, <mark>{selectedPlayerName}</mark>?</h3>
+        <div className="actions design-attendance-actions">
+        <button className="primary" type="button" aria-pressed={responses[selectedPlayerId] === 'yes'}
+          disabled={!selectedPlayerId} onClick={() => void updateAttendance('yes').then(saved => { if (saved) setEditingAttendance(false) })}>
+          {responses[selectedPlayerId] === 'yes' && <span aria-hidden="true">✓ </span>}Kommer
+        </button>
+        <button type="button" aria-pressed={responses[selectedPlayerId] === 'no'}
+          disabled={!selectedPlayerId} onClick={() => void updateAttendance('no').then(saved => { if (saved) setEditingAttendance(false) })}>
+          {responses[selectedPlayerId] === 'no' && <span aria-hidden="true">✓ </span>}Kan inte
+        </button>
+        </div>
+      </>}
+
+      <section className="guest-accordion">
+        <p><strong>{comingCount}</strong> kommer · {absentCount} kan inte</p>
+        <button
+          type="button"
+          className="accordion-toggle"
+          aria-expanded={isGuestFormOpen}
+          disabled={!selectedPlayerId}
+          onClick={() => setIsGuestFormOpen((open) => !open)}
+        >
+          <span aria-hidden="true">{isGuestFormOpen ? '−' : '+'}</span>
+          {isGuestFormOpen ? 'Stäng gästformulär' : 'Anmäl gäst'}
+        </button>
+        {isGuestFormOpen && (
+          <form className="guest-form" onSubmit={(event) => void addGuest(event)}>
+            <h3>Gästspelare</h3>
+            <label htmlFor="guest-name">Namn</label>
+            <input
+              id="guest-name"
+              value={guestName}
+              onChange={(event) => setGuestName(event.target.value)}
+              placeholder="Gästens namn"
+            />
+            <label htmlFor="guest-status">Status</label>
+            <select
+              id="guest-status"
+              value={guestStatus}
+              onChange={(event) => setGuestStatus(event.target.value as 'yes' | 'no')}
+            >
+              <option value="yes">Kommer</option>
+              <option value="no">Kan inte</option>
+            </select>
+            <button className="primary" type="submit">Lägg till gäst</button>
+          </form>
+        )}
+      </section>
+    </article>
+  )
+  const semesterCard = selectedPlayerName && (
+    <PlayerSemesterPanel key={selectedPlayerId}
+      player={{ id: selectedPlayerId, name: selectedPlayerName }} />
+  )
+
   return (
-    <main className="app-shell">
+    <main className={isTraining ? "app-shell design-player-view" : "app-shell"}>
       <header className="topbar">
-        <h1>bengtfotboll.se</h1>
-        <p>Vem kommer till helgens träning?</p>
+        <h1>Bengtfotboll</h1>
+        {players.length > 0 && !needsPlayer && (
+          <button className="design-player-trigger" type="button" aria-haspopup="dialog"
+            onClick={() => playerDialog.current?.showModal()}>
+            {hasChosenPlayer && <span className="design-avatar" aria-hidden="true">
+              {Array.from(selectedPlayerName).slice(0, 2).join('').toLocaleUpperCase('sv-SE')}
+            </span>}
+            <span className="design-player-name">{hasChosenPlayer ? selectedPlayerName : 'Välj spelare'}</span>
+            <span className="design-chevron" aria-hidden="true" />
+          </button>
+        )}
       </header>
+      {players.length > 0 && <dialog ref={playerDialog} className="design-player-dialog" aria-labelledby="change-player-title">
+        <div className="design-dialog-heading">
+          <h2 id="change-player-title">{hasChosenPlayer ? 'Byt spelare' : 'Välj spelare'}</h2>
+          <form method="dialog"><button type="submit" aria-label="Stäng">×</button></form>
+        </div>
+        {hasChosenPlayer && <>
+          <p className="design-current-player"><span>Du är vald som<strong>{selectedPlayerName}</strong></span><span aria-hidden="true">✓</span></p>
+          <h3>Är du någon annan?</h3>
+        </>}
+        {playerList(players.filter(player => !hasChosenPlayer || player.id !== selectedPlayerId), true)}
+      </dialog>}
 
       <nav className="tabs" aria-label="Huvudmeny">
-        <button className={tab === 'training' ? 'active' : ''} onClick={() => setTab('training')}>
+        <button aria-current={tab === 'training' ? 'page' : undefined} onClick={() => setTab('training')}>
           Träning
         </button>
-        <button className={tab === 'stats' ? 'active' : ''} onClick={() => setTab('stats')}>
+        <button aria-current={tab === 'stats' ? 'page' : undefined} onClick={() => setTab('stats')}>
           Statistik
         </button>
-        <button className={tab === 'players' ? 'active' : ''} onClick={() => setTab('players')}>
+        <button aria-current={tab === 'players' ? 'page' : undefined} onClick={() => setTab('players')}>
           Spelare
         </button>
-        <button className={tab === 'admin' ? 'active' : ''} onClick={() => setTab('admin')}>
-          Admin
+        <button aria-current={tab === 'admin' ? 'page' : undefined} onClick={() => setTab('admin')}>
+          Kansliet
         </button>
       </nav>
 
-      {tab === 'training' && (
-        <div className="training-player card">
-          <label htmlFor="player">Spelare</label>
-          <select
-            id="player"
-            value={selectedPlayerId}
-            onChange={(event) => handleSelectPlayer(event.target.value)}
-          >
-            {players.map((player) => (
-              <option key={player.id} value={player.id}>
-                {player.name}
-              </option>
-            ))}
-          </select>
-        </div>
-      )}
-      {tab === 'training' && selectedPlayerName && (
-        <PlayerSemesterPanel key={selectedPlayerId} player={{ id: selectedPlayerId, name: selectedPlayerName }} />
-      )}
-      {tab === 'admin' && <SemesterPanel players={players} />}
 
-      {tab === 'training' && session && (
-        <section className="grid-two">
-          <article className="card">
-            <h2>Närvaro</h2>
-            <p className="muted">Träning: {practiceDateLabel}</p>
-            {isSunday(new Date()) && (
-              <p className="hint">Ny vecka: tidigare träning är stängd och statistik uppdateras.</p>
-            )}
-            <div className="actions">
-              <button className="yes" type="button" onClick={() => void updateAttendance('yes')}>
-                Kommer
-              </button>
-              <button className="no" type="button" onClick={() => void updateAttendance('no')}>
-                Kan inte
-              </button>
-            </div>
+      {needsPlayer && <section className="design-choose-player">
+        <h2>Vem är du?</h2>
+        <p>Välj ditt namn en gång. Vi kommer ihåg dig i den här webbläsaren.</p>
+        <div className="card">{playerList(players)}</div>
+      </section>}
 
-            <section className="guest-accordion">
-              <button
-                type="button"
-                className="accordion-toggle"
-                onClick={() => setIsGuestFormOpen((open) => !open)}
-              >
-                {isGuestFormOpen
-                  ? 'Stäng gästformulär'
-                  : `Anmäl gäst för ${selectedPlayerName || ' vald spelare'}`}
-              </button>
-              {isGuestFormOpen && (
-                <form className="guest-form" onSubmit={(event) => void addGuest(event)}>
-                  <h3>Gästspelare</h3>
-                  <label htmlFor="guest-name">Namn</label>
-                  <input
-                    id="guest-name"
-                    value={guestName}
-                    onChange={(event) => setGuestName(event.target.value)}
-                    placeholder="Gästens namn"
-                  />
-                  <label htmlFor="guest-status">Status</label>
-                  <select
-                    id="guest-status"
-                    value={guestStatus}
-                    onChange={(event) => setGuestStatus(event.target.value as 'yes' | 'no')}
-                  >
-                    <option value="yes">Kommer</option>
-                    <option value="no">Kan inte</option>
-                  </select>
-                  <button type="submit">Lägg till gäst</button>
-                </form>
-              )}
-            </section>
-          </article>
+      {tab === 'training' && !needsPlayer && (
+        <section className="training-layout">
+          <div className="stack">
+            {weeklyCard}
+            {semesterCard}
+          </div>
 
-          <article className="stack">
-            <section className="card">
-              <h2>
+          {session && <article className="card training-roster">
+            <div className="design-roster-heading"><h2>Närvarolista</h2><time dateTime={session.session_date}>{shortDate}</time></div>
+            <section>
+              <h3>
                 Kommer (
                 {comingPlayers.length + guests.filter((guest) => guest.status === 'yes').length})
-              </h2>
+              </h3>
               <ul>
-                {comingPlayers.map((player) => (
-                  <li key={player.id}>{player.name}</li>
-                ))}
+                {comingPlayers.map(rosterPlayer)}
                 {guests
                   .filter((guest) => guest.status === 'yes')
                   .map((guest) => (
@@ -892,15 +823,13 @@ function App() {
               </ul>
             </section>
 
-            <section className="card">
-              <h2>
+            <section>
+              <h3>
                 Kan inte (
                 {noPlayers.length + guests.filter((guest) => guest.status === 'no').length})
-              </h2>
+              </h3>
               <ul>
-                {noPlayers.map((player) => (
-                  <li key={player.id}>{player.name}</li>
-                ))}
+                {noPlayers.map(rosterPlayer)}
                 {guests
                   .filter((guest) => guest.status === 'no')
                   .map((guest) => (
@@ -921,15 +850,19 @@ function App() {
               </ul>
             </section>
 
-            <section className="card">
-              <h2>Inget svar ({unknownPlayers.length})</h2>
+            <section>
+              <h3>Inget svar ({unknownPlayers.length})</h3>
               <ul>
-                {unknownPlayers.map((player) => (
-                  <li key={player.id}>{player.name}</li>
-                ))}
+                {(!showAllUnanswered
+                  ? [...unknownPlayers].sort((a, b) => Number(b.id === selectedPlayerId) - Number(a.id === selectedPlayerId)).slice(0, 5)
+                  : unknownPlayers).map(rosterPlayer)}
               </ul>
+              {unknownPlayers.length > 5 && <button className="design-text-button" type="button"
+                aria-expanded={showAllUnanswered} onClick={() => setShowAllUnanswered(value => !value)}>
+                {showAllUnanswered ? 'Visa färre' : `Visa alla ${unknownPlayers.length}`}
+              </button>}
             </section>
-          </article>
+          </article>}
         </section>
       )}
 
@@ -1017,57 +950,10 @@ function App() {
         </section>
       )}
 
-      {tab === 'admin' && (
-        <section className="card">
-          <h2>Admin</h2>
-          {!isAdminUnlocked ? (
-            <form className="pin-form" onSubmit={unlockAdmin}>
-              <p className="muted">Ange admin-PIN för att hantera spelare.</p>
-              <label htmlFor="admin-pin">PIN-kod</label>
-              <input
-                id="admin-pin"
-                type="password"
-                inputMode="numeric"
-                value={adminPinInput}
-                onChange={(event) => setAdminPinInput(event.target.value)}
-                placeholder="••••"
-              />
-              {adminPinError && <p className="error-text">{adminPinError}</p>}
-              <button type="submit">Lås upp admin</button>
-            </form>
-          ) : (
-            <>
-              <p className="muted">Hantera spelare för gruppen.</p>
-              <form className="player-form" onSubmit={(event) => void addPlayer(event)}>
-                <label htmlFor="new-player">Lägg till spelare</label>
-                <input
-                  id="new-player"
-                  value={newPlayer}
-                  onChange={(event) => setNewPlayer(event.target.value)}
-                  placeholder="Spelarens namn"
-                />
-                <button type="submit">Lägg till</button>
-              </form>
-
-              <h3>Ta bort spelare</h3>
-              <ul>
-                {players.map((player) => (
-                  <li key={player.id} className="admin-row">
-                    <span>{player.name}</span>
-                    <button
-                      type="button"
-                      className="danger"
-                      onClick={() => void removePlayer(player.id)}
-                      disabled={players.length === 1}
-                    >
-                      Ta bort
-                    </button>
-                  </li>
-                ))}
-              </ul>
-            </>
-          )}
-        </section>
+      {tab === 'admin' && groupId && (
+        <Kansliet groupId={groupId} onRosterChange={reloadPlayers} openPlayerView={() => {
+          setTab('training')
+        }} />
       )}
     </main>
   )

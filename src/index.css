@@ -1,7 +1,11 @@
 :root {
   font-family: Inter, Arial, sans-serif;
-  color: #111;
-  background: #fff;
+  --ink: #16261d;
+  --muted: #43564a;
+  --accent: #185638;
+  --border: #d7e2da;
+  color: var(--ink);
+  background: #f5f8f6;
 }
 
 * {
@@ -10,6 +14,9 @@
 
 body {
   margin: 0;
-  background: #fff;
-  color: #111;
+}
+
+:where(button, input, select, summary):focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 3px;
 }
