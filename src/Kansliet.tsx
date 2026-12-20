@@ -97,6 +97,8 @@ export default function Kansliet({ groupId, onRosterChange, openPlayerView }: {
   const [error, setError] = useState('')
   const [refresh, setRefresh] = useState(0)
   const [view, setView] = useState<View>('overview')
+  const [showHiddenPlayers, setShowHiddenPlayers] = useState(false)
+  const [rosterNotice, setRosterNotice] = useState('')
   const [selectedTerm, setSelectedTerm] = useState('')
   const [filter, setFilter] = useState<Filter>('all')
   const [search, setSearch] = useState('')
@@ -258,7 +260,7 @@ export default function Kansliet({ groupId, onRosterChange, openPlayerView }: {
   </section>
 
   const roster = data.players.filter(player => !player.archived_at)
-  const archived = data.players.filter(player => player.archived_at)
+  const hiddenPlayers = data.players.filter(player => player.archived_at)
   function termRows(id?: string, historical = false): Row[] {
     const entries = new Map(data!.entries.filter(entry => entry.semester_id === id).map(entry => [entry.player_id, entry]))
     const notes = new Map(data!.notes.filter(note => note.semester_id === id).map(note => [note.player_id, note.note]))
@@ -337,6 +339,12 @@ export default function Kansliet({ groupId, onRosterChange, openPlayerView }: {
     {entry?.answer ? answerLabels[entry.answer] : 'Ej svarat'}
   </Badge>
   const errorBlock = error && <p className="error-banner" role="alert">{error}</p>
+  const setPlayerVisibility = async (player: Player, visible: boolean) => {
+    setRosterNotice('')
+    if (await action(visible ? 'restore_player' : 'archive_player', { player: player.id })) {
+      setRosterNotice(visible ? `${player.name} visas igen.` : `${player.name} är dold. Du hittar spelaren under Dolda.`)
+    }
+  }
 
   return <div className="kl">
     {view !== 'review' && <header className="kl-top">
@@ -467,16 +475,22 @@ export default function Kansliet({ groupId, onRosterChange, openPlayerView }: {
         <button className="kl-primary" onClick={() => openModal('create')}>Öppna ny termin</button></section>}
     </>}
 
-    {view === 'players' && <>
-      <section className="card">
-        <h2>Spelarlista</h2><p>{roster.length} aktiva spelare syns i närvarolistan och kan anmäla sig till terminen.</p>
+    {view === 'players' && <section className="card">
+        <h2>Spelarlista</h2>
+        <p>Dolda spelare försvinner från spelarvyn. Du kan visa dem igen när som helst. Historiken sparas i Kansliet.</p>
         <form className="kl-add-player" onSubmit={addPlayer}>
           <div><label htmlFor="kl-new-player">Lägg till spelare</label><input id="kl-new-player" name="name" required placeholder="Spelarens namn" /></div>
           <button className="kl-primary" disabled={busy}>Lägg till</button>
         </form>
-        <div className="kl-heading"><h3>Aktiva ({roster.length})</h3>
-          <small>{data.attendance[0]?.session_count ? `Närvaro räknas på ${data.attendance[0].session_count} träningar (${data.attendance[0].term_label})` : 'Ingen stängd träning registrerad'}</small></div>
-        <div className="kl-table-scroll"><table>
+        <div className="kl-heading">
+          <div className="kl-filters" role="group" aria-label="Spelarnas synlighet">
+            <button type="button" aria-pressed={!showHiddenPlayers} onClick={() => setShowHiddenPlayers(false)}>Synliga <span>{roster.length}</span></button>
+            <button type="button" aria-pressed={showHiddenPlayers} onClick={() => setShowHiddenPlayers(true)}>Dolda <span>{hiddenPlayers.length}</span></button>
+          </div>
+          {!showHiddenPlayers && <small>{data.attendance[0]?.session_count ? `Närvaro räknas på ${data.attendance[0].session_count} träningar (${data.attendance[0].term_label})` : 'Ingen stängd träning registrerad'}</small>}
+        </div>
+        <div role="status">{rosterNotice && <p>{rosterNotice}</p>}</div>
+        {!showHiddenPlayers && (roster.length ? <div className="kl-table-scroll"><table>
           <thead><tr>{['Spelare', 'Närvaro', 'Senast på träning', active?.name ?? 'Terminsanmälan', 'Åtgärd'].map(label => <th key={label}>{label}</th>)}</tr></thead>
           <tbody>{roster.map(player => {
             const record = data.attendance.find(item => item.player_id === player.id)
@@ -488,20 +502,19 @@ export default function Kansliet({ groupId, onRosterChange, openPlayerView }: {
               <td data-label="Senast på träning"><span>{record?.last_date ? day(record.last_date) : '–'}</span>
                 {inactive && <small className="kl-follow">Över 6 månader sedan</small>}</td>
               <td data-label="Terminsanmälan">{active ? answerBadge(data.entries.find(entry => entry.semester_id === active.id && entry.player_id === player.id)) : '–'}</td>
-              <td data-label="Åtgärd"><button disabled={busy} onClick={() => void action('archive_player', { player: player.id })}>Arkivera</button></td></tr>
+              <td data-label="Åtgärd"><button type="button" aria-label={`Dölj ${player.name}`} disabled={busy} onClick={() => void setPlayerVisibility(player, false)}>Dölj</button></td></tr>
           })}</tbody>
-        </table></div>
-      </section>
-      <section className="card"><h3>Arkiverade ({archived.length})</h3>
-        <p>Arkiverade spelare syns inte i närvarolistan eller anmälan. Historiken finns kvar.</p>
-        <div className="kl-table-scroll"><table><thead><tr><th>Spelare</th><th>Arkiverad</th><th>Historik</th><th>Åtgärd</th></tr></thead>
-          <tbody>{archived.map(player => <tr key={player.id}><td data-label="Spelare"><strong>{player.name}</strong></td>
-            <td data-label="Arkiverad">{day(player.archived_at!, true)}</td><td data-label="Historik">{data.attendance.find(item => item.player_id === player.id)?.terms ?? 0} terminer</td>
-            <td data-label="Åtgärd"><button disabled={busy} onClick={() => void action('restore_player', { player: player.id })}>Återställ</button></td></tr>)}</tbody>
-        </table></div>
-        {!archived.length && <p className="kl-empty">Inga arkiverade spelare.</p>}
-      </section>
-    </>}
+        </table></div> : <p className="kl-empty">Inga synliga spelare.</p>)}
+        {showHiddenPlayers && (hiddenPlayers.length ? <div className="kl-table-scroll"><table>
+          <thead><tr><th>Spelare</th><th>Dold sedan</th><th>Historik</th><th>Åtgärd</th></tr></thead>
+          <tbody>{hiddenPlayers.map(player => <tr key={player.id}>
+            <td data-label="Spelare"><strong>{player.name}</strong></td>
+            <td data-label="Dold sedan">{day(player.archived_at!, true)}</td>
+            <td data-label="Historik">{data.attendance.find(item => item.player_id === player.id)?.terms ?? 0} terminer</td>
+            <td data-label="Åtgärd"><button type="button" aria-label={`Visa ${player.name}`} disabled={busy} onClick={() => void setPlayerVisibility(player, true)}>Visa igen</button></td>
+          </tr>)}</tbody>
+        </table></div> : <p className="kl-empty">Inga dolda spelare.</p>)}
+      </section>}
 
     {view === 'archive' && <div className="kl-archive">
       <aside className="card"><h3>Terminer</h3>

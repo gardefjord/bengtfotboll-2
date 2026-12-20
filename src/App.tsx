@@ -60,7 +60,8 @@ function App() {
 
   const [groupId, setGroupId] = useState<string | null>(null)
   const [session, setSession] = useState<SessionRow | null>(null)
-  const [players, setPlayers] = useState<PlayerRow[]>([])
+  const [playerRoster, setPlayerRoster] = useState<(PlayerRow & { archived_at: string | null })[]>([])
+  const players = useMemo(() => playerRoster.filter(player => !player.archived_at), [playerRoster])
   const [responses, setResponses] = useState<Record<string, Attendance>>({})
   const [guests, setGuests] = useState<GuestRow[]>([])
   const [closedSessions, setClosedSessions] = useState<SessionRow[]>([])
@@ -211,18 +212,17 @@ function App() {
 
         const { data: playerRows, error: playersError } = await client
           .from('players')
-          .select('id, name')
+          .select('id, name, archived_at')
           .eq('group_id', resolvedGroupId)
-          .is('archived_at', null)
           .order('name')
 
         if (playersError) {
           throw playersError
         }
 
-        const nextPlayers = (playerRows ?? []) as PlayerRow[]
-
-        setPlayers(nextPlayers)
+        const roster = playerRows ?? []
+        const nextPlayers = roster.filter(player => !player.archived_at)
+        setPlayerRoster(roster)
 
         const today = new Date()
         const targetPractice = getNextPracticeDate(today)
@@ -399,15 +399,16 @@ function App() {
 
   const reloadPlayers = async () => {
     if (!supabase || !groupId || !session) return
-    const { data, error } = await supabase.from('players').select('id, name')
-      .eq('group_id', groupId).is('archived_at', null).order('name')
+    const { data, error } = await supabase.from('players').select('id, name, archived_at')
+      .eq('group_id', groupId).order('name')
     if (error) throw error
-    setPlayers(data)
-    await ensureAttendanceRows(supabase, session.id, data.map(player => player.id))
-    const loaded = await loadSessionAttendanceAndGuests(supabase, session.id, data)
+    const visiblePlayers = data.filter(player => !player.archived_at)
+    setPlayerRoster(data)
+    await ensureAttendanceRows(supabase, session.id, visiblePlayers.map(player => player.id))
+    const loaded = await loadSessionAttendanceAndGuests(supabase, session.id, visiblePlayers)
     setResponses(loaded.responses)
     setGuests(loaded.guests)
-    if (!data.some(player => player.id === selectedPlayerId)) {
+    if (!visiblePlayers.some(player => player.id === selectedPlayerId)) {
       setSelectedPlayerId('')
       setHasChosenPlayer(false)
     }
@@ -427,12 +428,7 @@ function App() {
   )
 
   const rankRows = (scores: Record<string, number>) => {
-    const entries = Object.entries(scores)
-      .map(([playerId, points]) => ({
-        playerId,
-        points,
-        name: players.find((player) => player.id === playerId)?.name ?? 'Okänd spelare',
-      }))
+    const entries = players.map(player => ({ name: player.name, points: scores[player.id] ?? 0 }))
       .filter((entry) => entry.points > 0)
       .sort((a, b) => {
         if (b.points !== a.points) {
@@ -456,9 +452,13 @@ function App() {
   }
 
   const rankRowsFromNameMap = (nameToPoints: Record<string, number>) => {
+    const normalizeName = (name: string) => name.trim().normalize('NFC').toLocaleLowerCase('sv-SE')
+    const visibleNames = new Set(players.map(player => normalizeName(player.name)))
+    const hiddenNames = new Set(playerRoster.filter(player => player.archived_at)
+      .map(player => normalizeName(player.name)).filter(name => !visibleNames.has(name)))
     const entries = Object.entries(nameToPoints)
       .map(([name, points]) => ({ name, points }))
-      .filter((entry) => entry.points > 0)
+      .filter(entry => entry.points > 0 && !hiddenNames.has(normalizeName(entry.name)))
       .sort((a, b) => {
         if (b.points !== a.points) {
           return b.points - a.points
@@ -481,6 +481,7 @@ function App() {
   }
 
   useEffect(() => {
+    let cancelled = false
     const loadStats = async () => {
       if (!supabase) {
         return
@@ -537,6 +538,7 @@ function App() {
             .in('session_id', sessionIds),
         ])
 
+      if (cancelled) return
       if (attendanceError) {
         console.error(attendanceError)
         return
@@ -603,9 +605,11 @@ function App() {
     }
 
     void loadStats()
+    return () => { cancelled = true }
   }, [
     closedSessions,
     players,
+    playerRoster,
     supabase,
     legacyTrainingByName,
     legacyFriendByName,
