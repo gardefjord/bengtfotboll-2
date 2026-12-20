@@ -20,7 +20,6 @@ jobs:
     env:
       VITE_SUPABASE_URL: ${{ secrets.VITE_SUPABASE_URL }}
       VITE_SUPABASE_ANON_KEY: ${{ secrets.VITE_SUPABASE_ANON_KEY }}
-      VITE_KANSLIET_EMAIL: ${{ vars.VITE_KANSLIET_EMAIL || secrets.VITE_KANSLIET_EMAIL }}
       VITE_GROUP_SLUG: ${{ secrets.VITE_GROUP_SLUG }}
     steps:
       - name: Checkout

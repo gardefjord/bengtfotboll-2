@@ -1,3 +1,4 @@
+alter table public.practice_sessions add column if not exists is_cancelled boolean not null default false;
 alter table public.players add column archived_at timestamptz;
 alter table public.semester_player add column paid_amount integer not null default 0
   check (paid_amount >= 0 and paid_amount <= coalesce(fee, 0));

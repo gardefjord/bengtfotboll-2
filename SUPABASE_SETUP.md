@@ -57,12 +57,15 @@ SQL-redigeraren med `supabase/seed-players-from-list.sql`.
 
 Skapa Kansliets konto med lösenord i Supabase Auth och koppla dess användar-ID
 till rätt grupp i `public.semester_accounts` med `is_admin = true`. Ange kontots
-e-postadress i `VITE_KANSLIET_EMAIL` före byggsteget. Inloggningssidan frågar bara
-efter lösenordet. Spara lösenordet i Supabase Auth.
+e-postadress som Edge Function-hemligheten `KANSLIET_EMAIL` och publicera
+`supabase/functions/kansliet-login`. Inloggningssidan frågar bara efter
+lösenordet. För lokal Vite-utveckling kan `VITE_KANSLIET_EMAIL` anges i
+`.env.local` för det lokala testkontot.
 
 Kör sedan `supabase/migration-kansliet-dashboard.sql` för översikten,
 terminsarkivet, spelararkivering och betalningshistoriken. Swish stäms av
-manuellt i Kansliet.
+manuellt i Kansliet. Terminsdelen är dold tills Kansliet väljer **Visa
+terminsdelen för spelare**.
 
 Kör därefter `supabase/migration-kansliet-swish.sql`. Swishnumret anges i
 Kansliet när avgiften fastställs och sparas för den aktuella terminen.

@@ -17,7 +17,7 @@ type View = 'overview' | 'players' | 'archive' | 'review'
 type Filter = 'all' | 'report' | 'unpaid' | 'missing' | 'yes' | 'no'
 type Modal = 'create' | 'approve' | 'deadline' | 'reopen' | 'settle' | 'swish'
 
-const email = import.meta.env.VITE_KANSLIET_EMAIL?.trim()
+const localEmail = import.meta.env.DEV ? import.meta.env.VITE_KANSLIET_EMAIL?.trim() : undefined
 const money = (cents: number) => `${(cents / 100).toLocaleString('sv-SE', { maximumFractionDigits: 2 })} kr`
 const day = (value: string, year = false) => new Date(value.length === 10 ? `${value}T12:00:00` : value)
   .toLocaleDateString('sv-SE', { day: 'numeric', month: year ? 'long' : 'short', year: year ? 'numeric' : undefined, timeZone: 'Europe/Stockholm' })
@@ -168,12 +168,27 @@ export default function Kansliet({ groupId, onRosterChange, openPlayerView }: {
 
   async function signIn(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
-    if (!supabase || !email || busy) return
+    if (!supabase || busy) return
+    const password = String(new FormData(event.currentTarget).get('password'))
     setError('')
     setBusy(true)
-    const result = await supabase.auth.signInWithPassword({ email, password: String(new FormData(event.currentTarget).get('password')) })
-    if (result.error) setError('Det gick inte att logga in. Kontrollera lösenordet och försök igen.')
-    setBusy(false)
+    try {
+      if (localEmail) {
+        const { error } = await supabase.auth.signInWithPassword({ email: localEmail, password })
+        if (error) throw error
+      } else {
+        const { data, error } = await supabase.functions.invoke<{ access_token: string; refresh_token: string }>(
+          'kansliet-login', { body: { password } },
+        )
+        if (error || !data) throw error ?? new Error('Missing session')
+        const { error: sessionError } = await supabase.auth.setSession(data)
+        if (sessionError) throw sessionError
+      }
+    } catch {
+      setError('Det gick inte att logga in. Kontrollera lösenordet och försök igen.')
+    } finally {
+      setBusy(false)
+    }
   }
 
   async function action(name: string, payload: Record<string, string | number | boolean | null> = {}) {
@@ -235,8 +250,7 @@ export default function Kansliet({ groupId, onRosterChange, openPlayerView }: {
       <label htmlFor="kansliet-password">Lösenord</label>
       <input id="kansliet-password" name="password" type="password" required autoComplete="current-password" />
       {error && <p className="error-banner" role="alert">{error}</p>}
-      <button className="kl-primary" disabled={busy || !email}>Logga in</button>
-      {!email && <p>Kansliets konto behöver konfigureras.</p>}
+      <button className="kl-primary" disabled={busy}>Logga in</button>
     </form>
   </section>
   if (!data) return <section className="card kl-login">
