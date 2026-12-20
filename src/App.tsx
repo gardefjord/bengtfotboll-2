@@ -91,6 +91,7 @@ function App() {
   const [editingAttendance, setEditingAttendance] = useState(false)
   const [showAllUnanswered, setShowAllUnanswered] = useState(false)
   const playerDialog = useRef<HTMLDialogElement>(null)
+  const playerDialogBackdropPressed = useRef(false)
 
   const [guestName, setGuestName] = useState('')
   const [guestStatus, setGuestStatus] = useState<'yes' | 'no'>('yes')
@@ -757,16 +758,27 @@ function App() {
           </button>
         )}
       </header>
-      {players.length > 0 && <dialog ref={playerDialog} className="design-player-dialog" aria-labelledby="change-player-title">
+      {players.length > 0 && <dialog ref={playerDialog} className="design-player-dialog" aria-labelledby="change-player-title"
+        onPointerDown={event => {
+          playerDialogBackdropPressed.current = event.target === event.currentTarget
+        }}
+        onClick={event => {
+          if (playerDialogBackdropPressed.current && event.target === event.currentTarget) {
+            event.currentTarget.close()
+          }
+          playerDialogBackdropPressed.current = false
+        }}>
         <div className="design-dialog-heading">
           <h2 id="change-player-title">{hasChosenPlayer ? 'Byt spelare' : 'Välj spelare'}</h2>
           <form method="dialog"><button type="submit" aria-label="Stäng">×</button></form>
         </div>
-        {hasChosenPlayer && <>
-          <p className="design-current-player"><span>Du är vald som<strong>{selectedPlayerName}</strong></span><span aria-hidden="true">✓</span></p>
-          <h3>Är du någon annan?</h3>
-        </>}
-        {playerList(players.filter(player => !hasChosenPlayer || player.id !== selectedPlayerId), true)}
+        <div className="design-dialog-body">
+          {hasChosenPlayer && <>
+            <p className="design-current-player"><span>Du är vald som<strong>{selectedPlayerName}</strong></span><span aria-hidden="true">✓</span></p>
+            <h3>Är du någon annan?</h3>
+          </>}
+          {playerList(players.filter(player => !hasChosenPlayer || player.id !== selectedPlayerId), true)}
+        </div>
       </dialog>}
 
       <nav className="tabs" aria-label="Huvudmeny">
